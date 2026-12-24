@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>STM32 Visualized: how the microcontroller works, step by step</title>
+    <meta name="description" content="Learn STM32 in 40 animated lessons with voice, from registers to FreeRTOS and Zephyr, and run your own code in a virtual STM32 with a task analyzer." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3 29 10.5v11L16 29 3 21.5v-11Z' fill='%2317456f'/%3E%3Cpath d='M16 3 29 10.5 16 18 3 10.5Z' fill='%232a6db2'/%3E%3Cpath d='M16 18v11L3 21.5v-11Z' fill='%231f5690'/%3E%3Cpath d='M16 6.6 22.7 10.5 16 14.4 9.3 10.5Z' fill='%2323292e'/%3E%3Cpath d='m19.2 18.6 5.6-3.2v5.4l-5.6 3.2Z' fill='%23f6c927'/%3E%3C/svg%3E" />
+    <script>
+      (function () {
+        var t;
+        try { t = JSON.parse(localStorage.getItem("stm32-visualized") || "{}").theme; } catch (e) {}
+        document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

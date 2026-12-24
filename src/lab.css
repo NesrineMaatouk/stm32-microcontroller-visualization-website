@@ -1,0 +1,694 @@
+/* The simulator: an IDE layout on wide screens, a plain column on small ones */
+.lab {
+  display: grid;
+  grid-template-columns: 276px minmax(0, 1.12fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) minmax(0, 0.82fr) auto;
+  grid-template-areas: "bar bar bar" "side code bench" "side dock dock" "voice voice voice";
+  min-height: 0;
+  background: var(--ground);
+}
+/* enlarged: the analysis takes the room of code and board, the inputs stay in reach */
+@media (min-width: 1081px) {
+  .lab.tall {
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "bar bar bar" "side bench bench" "side dock dock" "voice voice voice";
+  }
+  .lab.tall .labcode,
+  .lab.tall .benchscene {
+    display: none;
+  }
+  .lab.tall .benchctl {
+    padding-top: 6px;
+  }
+}
+.labbar {
+  grid-area: bar;
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.labbar .btn {
+  min-height: 40px;
+  padding: 0 14px;
+}
+.speed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 6px;
+  font-size: 15px;
+}
+.lab select,
+.newproj input {
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+}
+.clock {
+  font-size: 15px;
+}
+.clock b {
+  font-weight: 680;
+}
+.clock[data-bad] b {
+  color: var(--bad);
+}
+.size {
+  margin-left: auto;
+  font-size: 14.5px;
+  color: var(--ink-2);
+}
+.labside {
+  grid-area: side;
+  overflow-y: auto;
+  padding: 14px 16px 24px;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.pick select {
+  width: 100%;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.btn.small {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 14.5px;
+}
+.guide {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.guide h1 {
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 720;
+  text-wrap: balance;
+}
+.guide h2 {
+  margin-top: 18px;
+  font-weight: 680;
+}
+.guide > p:not(.kindline) {
+  margin-top: 10px;
+  font-size: 15.5px;
+  line-height: 1.52;
+}
+.kindline {
+  font-size: 14.5px;
+  color: var(--ink-2);
+}
+.guide .listenbtn {
+  margin-top: 10px;
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--action-ink);
+}
+.guide .listenbtn:hover {
+  background: var(--action-hover);
+}
+.guide ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  list-style: square;
+}
+.guide li {
+  margin-top: 7px;
+  font-size: 15.5px;
+  line-height: 1.48;
+}
+.guide li::marker {
+  color: var(--m-gold);
+}
+
+.labcode {
+  grid-area: code;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--code-bg);
+}
+.filetabs {
+  display: flex;
+  overflow-x: auto;
+  flex: none;
+  background: #0d1720;
+}
+.filetabs button {
+  padding: 9px 14px;
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  color: #a9bac5;
+  border-bottom: 3px solid transparent;
+  white-space: nowrap;
+}
+.filetabs button:hover {
+  color: #fff;
+}
+.filetabs button[aria-selected="true"] {
+  color: #fff;
+  background: var(--code-bg);
+  border-bottom-color: var(--jumper);
+}
+.filetabs button[data-bad] {
+  color: #ff9d92;
+}
+.editor {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.cm-bp {
+  width: 18px;
+  cursor: pointer;
+}
+.cm-bp .cm-gutterElement {
+  display: grid;
+  place-items: center;
+}
+.cm-bp .cm-gutterElement:hover::after {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ee746655;
+}
+.cm-bp .cm-gutterElement:has(.bp-dot):hover::after {
+  content: none;
+}
+.bp-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--m-red);
+}
+.cm-here {
+  background: #f6c92733 !important;
+  box-shadow: inset 3px 0 0 var(--jumper);
+}
+
+.labbench {
+  grid-area: bench;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 14px 10px;
+}
+.benchscene {
+  flex: 1;
+  min-height: 0;
+}
+.benchctl {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  gap: 6px 18px;
+  align-items: center;
+}
+.benchctl label span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.benchctl output {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+.hold {
+  touch-action: none;
+  user-select: none;
+}
+.hold[data-down] {
+  background: var(--m-red);
+  color: var(--i-red);
+  transform: translateY(2px);
+}
+
+.labdock {
+  grid-area: dock;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-top: 1px solid var(--line-strong);
+}
+.docktabs {
+  display: flex;
+  flex: none;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+}
+.docktabs button {
+  padding: 8px 15px 7px;
+  font-weight: 580;
+  font-size: 15px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  border-bottom: 3px solid transparent;
+}
+.docktabs button:hover {
+  color: var(--ink);
+}
+.docktabs button[aria-selected="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--jumper);
+}
+.docktabs .growbtn {
+  margin-left: auto;
+}
+.badge {
+  display: inline-block;
+  min-width: 20px;
+  margin-left: 7px;
+  padding: 0 6px;
+  border-radius: 10px;
+  text-align: center;
+  font-size: 13px;
+  background: var(--jumper);
+  color: var(--jumper-ink);
+}
+.badge[data-bad] {
+  background: var(--m-red);
+  color: var(--i-red);
+}
+.dockbody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.empty {
+  max-width: 62ch;
+  padding: 18px 20px;
+  color: var(--ink-2);
+}
+
+.serial {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.serial pre {
+  flex: 1;
+  min-height: 90px;
+  overflow: auto;
+  padding: 10px 16px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.serial form {
+  display: flex;
+  gap: 8px;
+  padding: 8px 14px;
+}
+.serial input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--ground);
+  font-family: var(--font-mono);
+}
+.serial .btn {
+  min-height: 40px;
+}
+
+.tasks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.14fr);
+  height: 100%;
+}
+.tl {
+  min-width: 0;
+  background: #101c26;
+  color: #d7e2e8;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.tl canvas {
+  display: block;
+  width: 100%;
+  flex: none;
+  cursor: grab;
+  touch-action: pan-y;
+}
+.tl canvas:active {
+  cursor: grabbing;
+}
+.tl canvas:focus-visible {
+  outline-offset: -3px;
+}
+.tlfoot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 10px;
+  margin-top: auto;
+  min-height: 48px;
+  font-size: 14px;
+  line-height: 1.35;
+  background: #0d1720;
+  position: sticky;
+  bottom: 0;
+}
+.zoombar {
+  display: flex;
+  gap: 5px;
+  flex: none;
+}
+.zoombar button {
+  min-width: 34px;
+  height: 34px;
+  border: 1px solid #48606f;
+  border-radius: 4px;
+  font-size: 18px;
+}
+.zoombar .wide {
+  padding: 0 11px;
+  font-size: 14px;
+}
+.zoombar button:hover {
+  background: #22374a;
+}
+.zoombar button[aria-pressed="true"] {
+  background: var(--jumper);
+  border-color: var(--jumper);
+  color: var(--jumper-ink);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  color: #a9bac5;
+}
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.legend i {
+  width: 20px;
+  height: 12px;
+  background: #57c4c7;
+}
+.legend .rdy {
+  height: 6px;
+  background: #8a6f1e;
+}
+.legend .blk {
+  height: 1px;
+  background: #7f95a3;
+}
+.pinnotes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 18px;
+}
+.pinnotes div {
+  display: flex;
+  gap: 6px;
+}
+.pinnotes dt {
+  font-family: var(--font-mono);
+  font-weight: 650;
+}
+.pinnotes dd {
+  margin: 0;
+  color: #a9bac5;
+}
+.taskside {
+  overflow: auto;
+  min-width: 0;
+  border-left: 1px solid var(--line);
+}
+.tablewrap {
+  overflow-x: auto;
+}
+.lab table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14.5px;
+}
+.lab th,
+.lab td {
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.3;
+}
+.lab thead th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.lab tbody th {
+  font-weight: 640;
+  white-space: nowrap;
+}
+.lab tbody th i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+}
+.lab td small {
+  display: block;
+  min-width: 74px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.lab .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.lab td button,
+.finding button,
+.problems button {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.lab .mono {
+  font-family: var(--font-mono);
+  font-size: 14px;
+}
+.lab .dim {
+  color: var(--ink-2);
+}
+.meterbar {
+  display: block;
+  width: 80px;
+  height: 8px;
+  margin-top: 4px;
+  background: var(--line);
+}
+.meterbar i {
+  display: block;
+  height: 100%;
+  background: var(--action);
+}
+.meterbar[data-hot] i {
+  background: var(--bad);
+}
+.isrline {
+  padding: 8px 12px 0;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.findings {
+  border-bottom: 1px solid var(--line-strong);
+}
+.finding {
+  padding: 10px 14px 11px;
+  border-bottom: 1px solid var(--line);
+  background: var(--mark);
+  line-height: 1.42;
+  font-size: 15px;
+}
+.finding.bad {
+  background: color-mix(in oklab, var(--m-red) 26%, var(--panel));
+}
+.finding.tip {
+  background: transparent;
+}
+.finding .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-top: 5px;
+}
+.finding .acts:empty {
+  display: none;
+}
+.finding button,
+.finding a {
+  font-family: var(--font-sans);
+  font-size: 14.5px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.problems li {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) auto;
+  gap: 4px 14px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.42;
+}
+.problems .sev {
+  font-weight: 650;
+}
+.problems .error .sev {
+  color: var(--bad);
+}
+.labvoice {
+  grid-area: voice;
+  padding: 6px 0 10px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.labvoice .voiceroot {
+  position: relative;
+  height: auto;
+}
+.newproj form {
+  padding: 22px 24px 24px;
+}
+.newproj h2 {
+  font-size: 22px;
+  font-weight: 720;
+}
+.newproj label {
+  display: block;
+  margin-top: 14px;
+  font-weight: 600;
+}
+.newproj input {
+  display: block;
+  width: 100%;
+  height: 44px;
+  margin-top: 6px;
+  font-size: 16px;
+  font-weight: 450;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+@media (max-width: 1240px) and (min-width: 1081px) {
+  .lab {
+    grid-template-columns: 236px minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+  .size {
+    display: none;
+  }
+}
+@media (max-width: 1080px) {
+  .lab,
+  .lab.tall {
+    display: block;
+    overflow-y: auto;
+  }
+  .labbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  .size {
+    margin-left: 0;
+  }
+  .labside {
+    border-right: 0;
+    padding: 14px 16px 18px;
+  }
+  .guide > *,
+  .guide ul {
+    max-width: 640px;
+  }
+  .labcode {
+    height: 440px;
+  }
+  .benchscene {
+    height: auto;
+  }
+  .benchscene .stage {
+    height: auto;
+    max-height: 420px;
+  }
+  .labdock {
+    min-height: 420px;
+  }
+  .lab.tall .labdock {
+    min-height: 80dvh;
+  }
+  .tasks {
+    display: block;
+    height: auto;
+  }
+  .taskside {
+    border-left: 0;
+  }
+  .labvoice {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    padding: 4px 0 12px;
+  }
+}
+@media (max-width: 620px) {
+  .benchctl {
+    grid-template-columns: 1fr;
+    padding-bottom: 8px;
+  }
+  .problems li {
+    grid-template-columns: 1fr;
+  }
+  .problems button {
+    justify-self: start;
+  }
+  .docktabs button {
+    padding: 9px 11px;
+  }
+  .labbar {
+    padding: 8px 12px;
+  }
+  .labbar .size,
+  .speed span {
+    display: none;
+  }
+  .speed {
+    margin-left: 0;
+  }
+}
+
+.labgo {
+  margin-top: 18px;
+}
+.lab td:has(.meterbar) small {
+  white-space: nowrap;
+}
+.lab td:nth-child(3) {
+  min-width: 112px;
+}
