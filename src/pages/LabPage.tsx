@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bench } from "../lab/Bench";
 import { Editor } from "../lab/Editor";
+import { FlashPanel } from "../lab/FlashPanel";
 import { PinsPanel, ProblemsPanel, SerialPanel, TasksPanel, VarsPanel } from "../lab/Panels";
 import { useBeat, useRunner } from "../lab/runner";
-import { create, original, project, remove, restore, setFiles, setLast, useLab } from "../lab/store";
+import { create, loadChip, original, project, remove, restore, saveChip, setFiles, setLast, useLab } from "../lab/store";
 import { Pause, Play, Replay, Speaker } from "../components/icons";
 import { Rich } from "../components/text";
 import { VoiceBar } from "../components/VoiceBar";
@@ -14,7 +15,7 @@ import type { Kind } from "../sim/headers";
 import { KIND_NAME, PROJECTS, TEMPLATES } from "../sim/projects";
 import type { Diag } from "../sim/cc";
 
-type Tab = "serial" | "tasks" | "pins" | "vars" | "problems";
+type Tab = "serial" | "tasks" | "pins" | "vars" | "flash" | "problems";
 const GROUPS = [...new Set(PROJECTS.map((p) => p.group))];
 
 function Clock() {
@@ -108,6 +109,7 @@ export function LabPage({ id }: { id: string }) {
   useEffect(() => {
     setLast(p.id);
     r.stop();
+    r.insert(loadChip(p.id), (c) => saveChip(p.id, c));
     setFile(p.files[0].name);
     setBreaks({});
     setTab(p.tab ?? "serial");
@@ -371,6 +373,9 @@ export function LabPage({ id }: { id: string }) {
           >
             Button PA0
           </button>
+          <button className="btn" onClick={() => r.reset()} disabled={!r.sim || r.status === "halted"} title="The reset button on the board. Flash keeps its contents">
+            Reset
+          </button>
           <label>
             <span>
               Knob PA1 <output>{knob.toFixed(2)} V</output>
@@ -418,6 +423,7 @@ export function LabPage({ id }: { id: string }) {
               ["tasks", "Task analyzer"],
               ["pins", "Pins"],
               ["vars", "Variables"],
+              ["flash", "Flash"],
               ["problems", "Problems"],
             ] as [Tab, string][]
           ).map(([t, n]) => (
@@ -439,6 +445,7 @@ export function LabPage({ id }: { id: string }) {
           {tab === "tasks" && <TasksPanel open={open} />}
           {tab === "pins" && <PinsPanel />}
           {tab === "vars" && <VarsPanel />}
+          {tab === "flash" && <FlashPanel />}
           {tab === "problems" && <ProblemsPanel diags={diags} open={open} />}
         </div>
       </section>

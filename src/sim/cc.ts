@@ -486,6 +486,9 @@ interface Func {
   b: St;
   l: number;
   f: number;
+  /** __RAM_FUNC, and the line of the closing brace */
+  ram?: boolean;
+  end?: number;
 }
 
 export interface StaticThread {
@@ -518,6 +521,7 @@ class Parser {
   globals: Decl[] = [];
   threads: { args: Ex[]; name: string; l: number; f: number }[] = [];
   private anon = 0;
+  private toRam = false;
   /** ordinary variables that hide a typedef name inside a function */
   private shadow: Set<string>[] = [];
 
@@ -569,6 +573,7 @@ class Parser {
         do {
           if (this.is("(")) d++;
           if (this.is(")")) d--;
+          if (this.t.t === "str" && /ram/i.test(this.t.v)) this.toRam = true;
           this.i++;
         } while (d > 0 && this.t.t !== "eof");
       }
@@ -744,6 +749,7 @@ class Parser {
       let n = -1;
       if (!this.is("]")) n = this.konst(this.ternary());
       this.need("]");
+      this.attrs();
       const inner = this.suffix(t);
       return { t: { k: "arr", of: inner.t, n } };
     }
@@ -1192,10 +1198,11 @@ class Parser {
         this.eat(";");
         continue;
       }
-      if (t.t === "id" && !this.isType() && this.ts[this.i + 1]?.v === "(") {
+      if (t.t === "id" && t.v !== "__attribute__" && !this.isType() && this.ts[this.i + 1]?.v === "(") {
         // a macro-like call or a function without a return type
         this.err(this.ts[this.i + 1] && /^[A-Z_0-9]+$/.test(t.v) ? `'${t.v}' is not known here. Is an #include missing?` : `'${t.v}(...)' cannot stand outside a function`, t);
       }
+      this.toRam = false;
       const sp = this.specs();
       if (this.eat(";")) continue;
       for (;;) {
@@ -1205,9 +1212,10 @@ class Parser {
           if (this.is("{")) {
             if (this.funcs.has(d.n) && !this.weak(d.n)) this.err(`redefinition of '${d.n}'`, d);
             this.shadow = [new Set()];
-            const f: Func = { n: d.n, t: d.t, pn: d.pn ?? [], b: { s: "nop", l: 0, f: 0 }, l: d.l, f: d.f };
+            const f: Func = { n: d.n, t: d.t, pn: d.pn ?? [], b: { s: "nop", l: 0, f: 0 }, l: d.l, f: d.f, ram: this.toRam };
             this.protos.set(d.n, { t: d.t, f: d.f, l: d.l });
             f.b = this.block();
+            f.end = this.ts[this.i - 1].l;
             this.funcs.set(d.n, f);
             break;
           }
@@ -1265,6 +1273,8 @@ export interface Program {
   fnAddr: Map<string, number>;
   defined: Set<string>;
   threads: StaticThread[];
+  /** functions placed in SRAM, with their lines */
+  ramFns: { name: string; f: number; a: number; b: number }[];
   /** bytes of SRAM taken by variables; stacks and heap follow */
   data: number;
   ram: number;
@@ -1291,6 +1301,8 @@ export interface CompileInput {
 const RAM0 = 0x20000000;
 const RAM_SIZE = 20480;
 const FLASH0 = 0x08000000;
+/** constants start here, behind the vector table and the function addresses */
+const CONST0 = 0x800;
 
 const scalar = (t: CT) => t.k === "int" || t.k === "flt" || t.k === "ptr";
 const arith = (t: CT) => t.k === "int" || t.k === "flt";
@@ -1302,7 +1314,7 @@ class Gen {
   strings = new Map<string, number>();
   fnAddr = new Map<string, number>();
   ram = 0;
-  rom = 0x4000;
+  rom = CONST0;
   init: string[] = [];
   private scopes: Map<string, { v?: string; off?: number; g?: string; t: CT; con?: boolean }>[] = [];
   private uid = 0;
@@ -1346,7 +1358,7 @@ class Gen {
   address(n: string) {
     let a = this.fnAddr.get(n);
     if (a === undefined) {
-      a = FLASH0 + 0x200 + this.fnAddr.size * 32 + 1;
+      a = FLASH0 + 0x150 + this.fnAddr.size * 4 + 1;
       this.fnAddr.set(n, a);
     }
     return a;
@@ -2263,10 +2275,13 @@ export function compile(inp: CompileInput): { diags: Diag[]; program?: Program }
     }
     const cfg = (n: string) => pre.value(n);
     const extra = inp.extraRam?.(cfg) ?? 0;
-    const ram = up(g.ram, 8) + extra + threads.reduce((a, t) => a + t.stack, 0);
+    const bytes = (c: string) => (c.match(/S\.c\+=(\d+)/g) ?? []).reduce((q, m) => q + Number(m.slice(5)) * 2.2, 12);
+    const ramFns = [...defined].map((n) => parser.funcs.get(n)!).filter((f) => f.ram && !pre.files[f.f]?.sys);
+    const inRam = code.filter((c) => ramFns.some((f) => c.startsWith(`function*f_${f.n}(`))).reduce((a, c) => a + bytes(c), 0);
+    const ram = up(g.ram, 8) + extra + threads.reduce((a, t) => a + t.stack, 0) + up(inRam, 8);
     if (ram > RAM_SIZE) g.diag("error", `region 'RAM' overflowed by ${(ram - RAM_SIZE).toLocaleString("en-US")} bytes. The chip has 20,480 bytes in total`, { f: 0, l: 1 });
-    const text = code.reduce((a, c) => a + (c.match(/S\.c\+=(\d+)/g) ?? []).reduce((q, m) => q + Number(m.slice(5)) * 2.2, 12), 0);
-    const flash = Math.round(text + (g.rom - 0x4000) + (inp.extraFlash ?? 0) + 1800);
+    const text = code.reduce((a, c) => a + bytes(c), 0);
+    const flash = Math.round(text + (g.rom - CONST0) + (inp.extraFlash ?? 0) + 1800);
     if (flash > 65536) g.diag("error", `region 'FLASH' overflowed by ${flash - 65536} bytes`, { f: 0, l: 1 });
     const errs = g.diags.some((d) => d.sev === "error");
     if (errs) return { diags: sortD(g.diags) };
@@ -2281,6 +2296,7 @@ export function compile(inp: CompileInput): { diags: Diag[]; program?: Program }
         fnAddr: g.fnAddr,
         defined,
         threads,
+        ramFns: ramFns.map((f) => ({ name: f.n, f: f.f, a: f.l, b: f.end ?? f.l })),
         data: up(g.ram, 8),
         ram,
         flash,

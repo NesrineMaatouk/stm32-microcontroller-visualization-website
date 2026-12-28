@@ -1,6 +1,6 @@
 import type { Thread } from "./kernel";
 import { HZ, MS } from "./machine";
-import type { Sim } from "./sim";
+import { STALL, type Sim } from "./sim";
 
 export interface Finding {
   sev: "bad" | "warn" | "tip";
@@ -9,6 +9,8 @@ export interface Finding {
   /** lesson that explains it */
   link?: string;
   line?: { file: string; line: number };
+  /** moment in the recording, in cycles */
+  at?: number;
 }
 
 export interface Row {
@@ -90,7 +92,7 @@ export function findings(sim: Sim): Finding[] {
     }
   }
   for (const v of k.trace.inversions.values())
-    if (v.ms > 3) out.push({ sev: "bad", title: "Priority inversion", text: `${v.high} waited ${ms(v.ms)} for '${v.obj}', which ${v.low} holds, because ${v.mid} kept ${v.low} from running. Protect shared things with a mutex. It lends the owner the higher priority.`, link: "freertos-mutexes/4" });
+    if (v.ms > 3) out.push({ sev: "bad", title: "Priority inversion", text: `${v.high} waited ${ms(v.ms)} for '${v.obj}', which ${v.low} holds, because ${v.mid} kept ${v.low} from running. Protect shared things with a mutex. It lends the owner the higher priority.`, link: "freertos-mutexes/4", at: v.t });
   if (rtos && k.started)
     for (const t of live) {
       if (t.state !== "ready" || t === k.cur || t.kind === "main") continue;
@@ -102,6 +104,16 @@ export function findings(sim: Sim): Finding[] {
         out.push({ sev: "bad", title: `${t.name} is starving`, text: `It has been ready for ${ms(w / MS)}, but does not get the processor. ${hog ? `${hog.name} (priority ${hog.prio}) uses ${Math.round((l.get(hog.id) ?? 0) * 100)}% and ${same ? "never gives way to a task of the same priority" : "never waits"}. Let it wait for something, or change the priorities.` : ""}`, link: "freertos-scheduler/5", line: hog ? sim.lineOf(hog) : undefined });
       }
     }
+  const f = sim.flash;
+  if (f.worst > MS) {
+    const hurt = [f.lostTicks > 0 ? `FreeRTOS lost ${f.lostTicks} ticks, so every delay got longer` : "", f.lostRx > 0 ? `${f.lostRx} received bytes were lost` : ""].filter(Boolean);
+    out.push({ sev: rtos || f.lostRx ? "bad" : "warn", title: `Flash stopped everything for ${ms(f.worst / MS)}`, text: `While a page was erased, no task and no interrupt could run, whatever its priority. ${hurt.length ? `${hurt.join(", and ")}. ` : ""}Erase at a quiet moment, ahead of time.`, link: "flash-freertos/1", line: f.line ? sim.at(f.line) : undefined, at: f.when });
+  }
+  for (const [page, e] of sim.erased) {
+    if (e.n < 3) continue;
+    const h = ((10000 - e.n) * (e.last - e.first)) / (e.n - 1) / HZ / 3600;
+    if (h < 24 * 365 * 5) out.push({ sev: h < 24 * 60 ? "bad" : "warn", title: `Page ${page} wears out`, text: `It was erased ${e.n} times. At this rate it reaches the guaranteed 10,000 erases after ${h < 48 ? `${+h.toFixed(1)} hours` : `${Math.round(h / 24)} days`}. Save less often, or write new records behind the old ones.`, link: "flash-safe/2", line: f.line ? sim.at(f.line) : undefined });
+  }
   for (const t of live) {
     const size = t.hi - t.lo;
     if (t.kind !== "task" || !size) continue;
@@ -114,7 +126,7 @@ export function findings(sim: Sim): Finding[] {
   if (rtos && k.started && span > 0.3 * HZ) {
     const l = loads(sim, now - span, now);
     if ((l.get(0) ?? 0) < 0.005) out.push({ sev: "warn", title: "The processor never rests", text: "There was no idle time in the last second. Low priorities may not run at all, and the chip cannot save power.", link: "freertos-scheduler/4" });
-    const heavy = [...k.trace.isr].find(([id]) => (l.get(id) ?? 0) > 0.3);
+    const heavy = [...k.trace.isr].find(([id]) => id !== STALL && (l.get(id) ?? 0) > 0.3);
     if (heavy) out.push({ sev: "warn", title: `${heavy[1].name} takes ${Math.round((l.get(heavy[0]) ?? 0) * 100)}% of the time`, text: "Interrupts block every task. Do less in the handler and wake a task instead.", link: "freertos-signals/2" });
   }
   if (k.o.api === "freertos" && k.started && k.heapTotal && k.heapMin / k.heapTotal < 0.05) out.push({ sev: "tip", title: "The FreeRTOS heap is nearly used up", text: `Only ${k.heapMin} of ${k.heapTotal.toLocaleString("en-US")} bytes were left at the lowest point.` });

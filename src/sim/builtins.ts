@@ -219,7 +219,9 @@ export function makeBuiltins(m: Machine, k: Kernel, kind: string, spawnMain: () 
       if (k.started && kind === "freertos") m.note("haldelay", `HAL_Delay() keeps the processor busy inside a task, so lower priorities cannot run. Use vTaskDelay() instead`);
       yield* m.spin(m.c + (n + 1) * MS - (m.c % MS));
     },
-    HAL_GetTick: () => Math.floor(m.c / MS) >>> 0,
+    HAL_GetTick: () => Math.floor((m.c - m.c0 - m.halLost) / MS) >>> 0,
+    __flash_code: () => void (m.fromFlash = true),
+    lab_stream: (n) => m.stream(n),
     HAL_IncTick: () => {},
     Error_Handler() {
       throw new Fault("Error_Handler() was called");
@@ -359,6 +361,10 @@ function freertos(m: Machine, k: Kernel): Builtins {
     xTaskGetCurrentTaskHandle: () => k.cur?.handle ?? 0,
     xTaskGetTickCount: () => (k.started ? k.ticks() >>> 0 : 0),
     xTaskGetTickCountFromISR: () => (k.started ? k.ticks() >>> 0 : 0),
+    xTaskCatchUpTicks(n) {
+      if (n > 0) k.shift(-n);
+      return 1;
+    },
     uxTaskGetNumberOfTasks: () => k.threads.filter((t) => t.state !== "dead" && t.kind !== "main").length + 1,
     uxTaskGetStackHighWaterMark(h) {
       const t = task(h, "uxTaskGetStackHighWaterMark()");
@@ -677,7 +683,7 @@ function zephyr(m: Machine, k: Kernel, print: (s: string) => Generator<number, n
     return 0;
   }
   const stamp = () => {
-    const u = Math.floor(m.c / 72);
+    const u = Math.floor((m.c - m.c0) / 72);
     const p = (n: number, l: number) => `${n}`.padStart(l, "0");
     const s = Math.floor(u / 1e6);
     return `[${p(Math.floor(s / 3600), 2)}:${p(Math.floor(s / 60) % 60, 2)}:${p(s % 60, 2)}.${p(Math.floor(u / 1000) % 1000, 3)},${p(u % 1000, 3)}]`;
@@ -770,8 +776,8 @@ function zephyr(m: Machine, k: Kernel, print: (s: string) => Generator<number, n
       m.yieldNow();
     },
     k_sched_time_slice_set: (ms) => k.setSlice(ms),
-    k_uptime_get: () => Math.floor(m.c / MS),
-    k_uptime_get_32: () => Math.floor(m.c / MS) >>> 0,
+    k_uptime_get: () => Math.floor((m.c - m.c0) / MS),
+    k_uptime_get_32: () => Math.floor((m.c - m.c0) / MS) >>> 0,
     k_cycle_get_32: () => Math.floor(m.c) >>> 0,
 
     k_sem_init(a, n, max) {

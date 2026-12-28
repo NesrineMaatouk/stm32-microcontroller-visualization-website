@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import type { Sim } from "../sim/sim";
+import { STALL, type Sim } from "../sim/sim";
 import { HZ, MS } from "../sim/machine";
 import { runner, useRunner } from "./runner";
 
 export const TASK_COLOURS = ["#57c4c7", "#e688a9", "#f2a553", "#85ca82", "#f6c927", "#9db8f2", "#ee7466", "#c9a6e8"];
-export const colourOf = (id: number) => (id < 0 ? "#ee7466" : id === 0 ? "#3a5264" : TASK_COLOURS[(id - 1) % TASK_COLOURS.length]);
+export const colourOf = (id: number) => (id === STALL ? "#bfe3ff" : id < 0 ? "#ee7466" : id === 0 ? "#3a5264" : TASK_COLOURS[(id - 1) % TASK_COLOURS.length]);
 
 export const dur = (c: number) => {
   const us = c / 72;
@@ -248,6 +248,11 @@ export function TaskTimeline() {
       const last = seen.get(q.r) ?? -1;
       if (x1 - last < 0.5) continue;
       seen.set(q.r, x1);
+      if (q.r === STALL) {
+        // nothing at all can run here
+        g.fillStyle = "#bfe3ff2e";
+        g.fillRect(x0, TOP, x1 - x0, h - TOP);
+      }
       g.fillStyle = colourOf(q.r);
       g.fillRect(x0, yy + 3, Math.max(1.2, x1 - x0), RH - 6);
     }
@@ -291,6 +296,7 @@ export function TaskTimeline() {
         const sg = tr.segs[at(tr.segs, t - near / 2, (q) => q.b)];
         const hit = sg && sg.r === row.id && sg.a <= t + near / 2 ? sg : null;
         if (ev) msg += `: ${row.name} ${WORD[ev.k]} ${ev.obj || ev.txt}${ev.obj && ev.txt ? ` (${ev.txt})` : ""}`;
+        else if (hit && row.id === STALL) msg += `: flash is busy for ${dur(hit.b - hit.a)}, and nothing else can run`;
         else if (hit) msg += `: ${row.name} ${row.id === 0 ? "for" : "runs for"} ${dur(hit.b - hit.a)}`;
         else if (row.id > 0) {
           let m = null;

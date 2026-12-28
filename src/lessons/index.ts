@@ -1,6 +1,7 @@
 import { analog } from "./analog";
 import { buses } from "./buses";
 import { capstone, firmware } from "./firmware";
+import { flash } from "./flash";
 import { foundations } from "./foundations";
 import { freertos } from "./freertos";
 import { interrupts } from "./interrupts";
@@ -21,6 +22,7 @@ export const chapters: Chapter[] = [
   { id: "firmware", title: "Real firmware", blurb: "Battery life, crash recovery and multitasking.", lessons: firmware },
   { id: "freertos", title: "FreeRTOS", blurb: "Tasks, queues and mutexes, up to a finished application.", lessons: freertos },
   { id: "zephyr", title: "Zephyr RTOS", blurb: "Devicetree, Kconfig, threads and a data logger.", lessons: zephyr },
+  { id: "flash", title: "Flash memory", blurb: "Saving your own data, and what an erase does to FreeRTOS.", lessons: flash },
   { id: "capstone", title: "Putting it together", blurb: "One measurement, from sensor to screen.", lessons: capstone },
 ];
 

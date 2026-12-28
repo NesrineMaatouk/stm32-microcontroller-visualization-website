@@ -5,8 +5,9 @@ import { go, useSaved } from "../lib/store";
 
 /** Each chapter is a block on the open chip. */
 const SPOT: Record<string, { x: number; y: number; w: number; d: number; m: Mat; label: string }> = {
-  foundations: { x: -156, y: -156, w: 146, d: 120, m: "core", label: "Core + memory" },
-  startup: { x: 0, y: -156, w: 156, d: 66, m: "flash", label: "Boot + clocks" },
+  foundations: { x: -156, y: -156, w: 146, d: 66, m: "core", label: "Core + memory" },
+  flash: { x: -156, y: -82, w: 146, d: 48, m: "flash", label: "Flash memory" },
+  startup: { x: 0, y: -156, w: 156, d: 66, m: "metal", label: "Boot + clocks" },
   interrupts: { x: 0, y: -80, w: 74, d: 78, m: "red", label: "NVIC" },
   timers: { x: 84, y: -80, w: 72, d: 78, m: "time", label: "Timers" },
   analog: { x: -156, y: -26, w: 146, d: 74, m: "periph", label: "ADC + DMA" },

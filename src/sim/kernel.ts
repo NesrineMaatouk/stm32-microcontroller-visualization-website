@@ -305,9 +305,33 @@ export class Kernel {
     this.m.yieldNow();
   }
 
+  /** ticks that were lost while the processor could not answer */
+  lost = 0;
+  /**
+   * SysTick remembers one interrupt and forgets the rest, so FreeRTOS time stands still during a
+   * long stall. Every delay that is running gets longer by the lost ticks.
+   */
+  freeze(a: number, b: number) {
+    if (this.o.api !== "freertos" || !this.started) return;
+    const n = Math.floor((b - this.t0) / this.period) - Math.floor((a - this.t0) / this.period) - 1;
+    if (n <= 0) return;
+    this.lost += n;
+    this.shift(n);
+  }
+  /** Moves the time of the kernel back by n ticks, or forward when n is negative. */
+  shift(n: number) {
+    this.t0 += n * this.period;
+    for (const e of this.m.ev) if (/^(wake|ktm)/.test(e.key)) e.t += n * this.period;
+    this.m.ev.sort((x, y) => x.t - y.t);
+    this.m.yieldNow();
+  }
+
   /** Called on every tick once the scheduler runs. */
   private onTick = (t: number) => {
     this.m.at(t + this.period, "tick", this.onTick);
+    if (this.m.stalled) return;
+    // the tick handler is in flash: if flash is busy, everything waits here
+    if (this.m.fl.busy > this.m.c && !this.m.crit && !this.m.primask) this.m.stall();
     this.m.c += 55;
     this.trace.isrCycles += 55;
     this.hold = false;

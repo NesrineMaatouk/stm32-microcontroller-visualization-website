@@ -11,8 +11,24 @@ export const RAM_SIZE = 20480;
 export const FLASH0 = 0x08000000;
 
 export class Fault extends Error {}
+export type ResetWhy = "watchdog" | "software" | "pin" | "power";
+/** Time for one page and for one half-word. The datasheet allows 20 to 40 ms and 40 to 70 µs. */
+export const ERASE = 25 * MS;
+export const PROGRAM = Math.round(52.5 * 72);
+export const PAGES = 64;
+
+/** The part of the chip that keeps its contents: it outlives resets, restarts and the machine itself. */
+export class FlashChip {
+  data = new Uint8Array(65536).fill(255);
+  wear = new Uint32Array(PAGES);
+  /** pages taken by the program that was loaded last */
+  prog = 0;
+  /** goes up with every change, so that it can be drawn and saved */
+  v = 0;
+}
+
 export class ResetChip extends Error {
-  constructor(public why: "watchdog" | "software") {
+  constructor(public why: ResetWhy) {
     super(why);
   }
 }
@@ -78,7 +94,10 @@ export class Machine {
   buf = new ArrayBuffer(RAM_SIZE);
   dv = new DataView(this.buf);
   u8 = new Uint8Array(this.buf);
-  rom = new DataView(new ArrayBuffer(65536));
+  rom: DataView;
+  constructor(public chip = new FlashChip()) {
+    this.rom = new DataView(chip.data.buffer);
+  }
 
   fns = new Map<number, (...a: number[]) => Generator<number, number>>();
   onOver: (fn: string) => void = () => {};
@@ -115,6 +134,27 @@ export class Machine {
   iwdg = { on: false, pr: 0, rlr: 0xfff, open: false };
   tick = { ctrl: 0, load: 0, start: 0, pend: false };
   private other = new Map<number, number>();
+
+  /* ---- flash controller */
+  fl = { lock: true, dead: false, key: 0, sr: 0, cr: 0, ar: 0, acr: 0x30, busy: 0, counted: false };
+  /** pages the program occupies */
+  progPages = 1;
+  /** is this source line in a function that was placed in SRAM? */
+  ramCode: (l: number) => boolean = () => false;
+  /** set by HAL functions, which always live in flash */
+  fromFlash = false;
+  /** the power fails during the next write or erase */
+  cut = false;
+  /** the processor waits for flash and cannot do anything, not even take an interrupt */
+  stalled = false;
+  onStall: (a: number, b: number, count: boolean) => void = () => {};
+  onThaw: (a: number, b: number, erase: boolean) => void = () => {};
+  onErase: (page: number) => void = () => {};
+  /** received bytes that were lost while the processor was stalled */
+  lostRx = 0;
+  /** start of this run, and milliseconds the HAL tick has missed */
+  c0 = 0;
+  halLost = 0;
   private seed = 12345;
 
   /* ------------------------------------------------------------ time */
@@ -159,7 +199,10 @@ export class Machine {
   }
   private slowR(a: number, n: number): number {
     const f = a - FLASH0;
-    if (f >= 0 && f + n <= 65536) return n === 4 ? this.rom.getUint32(f, true) : n === 2 ? this.rom.getUint16(f, true) : this.rom.getUint8(f);
+    if (f >= 0 && f + n <= 65536) {
+      if (this.fl.busy > this.c) this.stall();
+      return n === 4 ? this.rom.getUint32(f, true) : n === 2 ? this.rom.getUint16(f, true) : this.rom.getUint8(f);
+    }
     if (a >= 0x40000000 && a < 0x40024000) {
       const w = this.io(a & ~3) >>> 0;
       return n === 4 ? w : (w >>> ((a & 3) * 8)) & (n === 2 ? 0xffff : 0xff);
@@ -173,7 +216,7 @@ export class Machine {
       return;
     }
     if (a >= 0xe0000000) return this.coreW(a, v >>> 0, n);
-    if (a >= FLASH0 && a < FLASH0 + 65536) throw new Fault("HardFault: write to flash. Constants and text in quotes cannot be changed");
+    if (a >= FLASH0 && a < FLASH0 + 65536) return this.program(a - FLASH0, v, n);
     this.bad(a, "write to");
   }
 
@@ -410,6 +453,8 @@ export class Machine {
         return this.adcR(o);
       case 0x40013800:
         return this.uartR(o);
+      case 0x40022000:
+        return this.flashR(o);
       case 0x40003000:
         return o === 4 ? this.iwdg.pr : o === 8 ? this.iwdg.rlr : 0;
       default:
@@ -453,6 +498,8 @@ export class Machine {
         return this.adcW(o, v);
       case 0x40013800:
         return this.uartW(o, v);
+      case 0x40022000:
+        return this.flashW(o, v);
       case 0x40003000:
         return this.iwdgW(o, v);
       case 0x40020000:
@@ -878,17 +925,149 @@ export class Machine {
     const u = this.uart;
     if (!u.rx.length || (u.cr1 & 0x2004) !== 0x2004 || !u.brr || this.ev.some((e) => e.key === "rx")) return;
     this.at(this.c + 10 * u.brr, "rx", () => {
-      const b = u.rx.shift()!;
-      if (u.sr & 0x20) {
-        u.sr |= 8;
-        this.note("ore", "A received byte was lost, because the one before it had not been read yet (overrun)");
-      } else {
-        u.dr = b;
-        u.sr |= 0x20;
-      }
-      this.irqChanged();
+      this.arrive(u.rx.shift()!);
       this.feed();
     });
+  }
+  /** One byte has come in on PA10. The receiver holds a single byte. */
+  private arrive(b: number) {
+    const u = this.uart;
+    if (u.sr & 0x20) {
+      u.sr |= 8;
+      if (this.stalled) this.lostRx++;
+      this.note("ore", "A received byte was lost, because the one before it had not been read yet (overrun)");
+    } else {
+      u.dr = b;
+      u.sr |= 0x20;
+    }
+    this.irqChanged();
+  }
+  /** Another device that keeps sending 0, 1, 2, ... whether or not anybody listens. */
+  stream(perSecond: number) {
+    this.off("ext");
+    if (perSecond <= 0) return;
+    const p = HZ / Math.min(11520, perSecond);
+    let x = 0;
+    const go = (t: number) => {
+      this.at(t + p, "ext", go);
+      if ((this.uart.cr1 & 0x2004) === 0x2004) this.arrive(x & 255);
+      x++;
+    };
+    this.at(this.c + p, "ext", go);
+  }
+
+  /* ---- flash controller (FPEC) */
+
+  private flashR(o: number): number {
+    const f = this.fl;
+    return o === 0 ? f.acr : o === 0x0c ? f.sr | (f.busy > this.c ? 1 : 0) : o === 0x10 ? f.cr | (f.lock ? 0x80 : 0) : o === 0x14 ? f.ar : 0;
+  }
+  private flashW(o: number, v: number) {
+    const f = this.fl;
+    if (o === 0) f.acr = v & 0x3f;
+    else if (o === 4) {
+      if (!f.lock) return;
+      if (!f.dead && f.key === 0 && v === 0x45670123) f.key = 1;
+      else if (!f.dead && f.key === 1 && v === 0xcdef89ab) (f.lock = false), (f.key = 0);
+      else {
+        f.dead = true;
+        this.note("fkey", "Wrong key in FLASH->KEYR. The flash controller stays locked until the next reset. First 0x45670123, then 0xCDEF89AB");
+      }
+    } else if (o === 0x0c) f.sr &= ~(v & 0x34);
+    else if (o === 0x14) f.ar = v;
+    else if (o === 0x10) {
+      if (f.lock) return this.note("flock", "FLASH->CR is locked, so this has no effect. Write the two keys to FLASH->KEYR first, or call HAL_FLASH_Unlock()");
+      f.cr = v & 0x1637;
+      if (v & 0x80) f.lock = true;
+      else if (v & 0x40) {
+        if (v & 4) throw new Fault("This would erase the whole flash, including the program that is running. Erase single pages instead");
+        if (v & 2) this.erasePage(f.ar - FLASH0);
+      }
+    }
+  }
+  private erasePage(off: number) {
+    const page = off >> 10;
+    if (off < 0 || page >= PAGES) throw new Fault(`HardFault: 0x${((off + FLASH0) >>> 0).toString(16).toUpperCase()} is not a flash page of this chip. Pages go from 0x08000000 to 0x0800FC00`);
+    if (page < this.progPages) throw new Fault(`Page ${page} holds your program, and it has just been erased. The chip cannot run any more. This program uses pages 0 to ${this.progPages - 1}, so save data behind them, best at the very end (0x0800FC00)`);
+    const d = this.chip.data;
+    this.chip.wear[page]++;
+    this.onErase(page);
+    this.operate(
+      ERASE,
+      () => d.fill(255, page * 1024, page * 1024 + 1024),
+      () => {
+        // an interrupted erase leaves some bits behind
+        for (let i = page * 1024; i < page * 1024 + 1024; i++) d[i] |= Math.floor(this.random() * 256);
+      },
+    );
+  }
+  private program(f: number, v: number, n: number) {
+    const at = `0x${(f + FLASH0).toString(16).toUpperCase().padStart(8, "0")}`;
+    if (this.fl.lock || !(this.fl.cr & 1)) throw new Fault(`HardFault: write to flash at ${at}. Constants and text in quotes cannot be changed. To save data, unlock the flash and set the PG bit first`);
+    if (n !== 2) throw new Fault(`HardFault: this flash can only be written 16 bits at a time, but the code writes ${n * 8} bits to ${at}. Use a uint16_t pointer or HAL_FLASH_Program()`);
+    if (f & 1) throw new Fault(`HardFault: ${at} is an odd address. Flash is written in half-words`);
+    const old = this.rom.getUint16(f, true);
+    v &= 0xffff;
+    if (old !== 0xffff && v !== 0) {
+      this.fl.sr |= 4;
+      this.note(`pgerr${f >> 10}`, `${at} was not erased, so the write did nothing (PGERR). Erase page ${f >> 10} first. Bits can only go from 1 to 0`);
+      return;
+    }
+    if (f >> 10 < this.progPages) throw new Fault(`HardFault: ${at} belongs to your program (pages 0 to ${this.progPages - 1})`);
+    this.operate(
+      PROGRAM,
+      () => this.rom.setUint16(f, v, true),
+      () => this.rom.setUint16(f, v | Math.floor(this.random() * 65536), true),
+    );
+  }
+  /** Starts a write or erase. Code in flash stops here until it is finished; code in SRAM goes on. */
+  private operate(cycles: number, done: () => void, torn: () => void) {
+    const f = this.fl;
+    if (f.busy > this.c) this.stall();
+    if (this.cut) {
+      this.cut = false;
+      this.c += cycles / 2;
+      torn();
+      this.chip.v++;
+      throw new ResetChip("power");
+    }
+    done();
+    this.chip.v++;
+    f.sr |= 0x20;
+    f.busy = this.c + cycles;
+    f.counted = false;
+    const ram = this.ramCode(this.l) && !this.fromFlash;
+    this.fromFlash = false;
+    if (!ram) return this.stall();
+    if (this.crit || this.primask) {
+      // ticks are lost here as well, because the tick interrupt is masked
+      this.onStall(this.c, f.busy, true);
+      f.counted = true;
+    }
+    this.at(f.busy, "flash", () => this.irqChanged());
+  }
+  /** The next instruction is in flash, and flash does not answer. Only the hardware around the processor goes on. */
+  stall() {
+    const a = this.c;
+    const b = this.fl.busy;
+    if (b <= a) return;
+    this.onStall(a, b, !this.fl.counted);
+    this.stalled = true;
+    try {
+      while (this.ev.length && this.ev[0].t <= b) {
+        const e = this.ev.shift()!;
+        this.c = Math.max(this.c, e.t);
+        e.fn(e.t);
+      }
+    } finally {
+      this.stalled = false;
+    }
+    this.c = Math.max(this.c, b);
+    this.onThaw(a, this.c, b - a > PROGRAM * 2);
+    this.yieldNow();
+  }
+  get vtorInRam() {
+    return (this.other.get(0xe000ed08 | 0) ?? 0) >= RAM0;
   }
 
   /* ---- independent watchdog */

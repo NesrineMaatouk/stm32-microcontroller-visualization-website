@@ -3,7 +3,11 @@ import { compile, typeName, type CT, type Diag, type GlobalVar, type Program, ty
 import { DtError, lookup } from "./dts";
 import { linkHint, sdkHeader, type Kind } from "./headers";
 import { Kernel, type Thread } from "./kernel";
-import { Fault, HANDLER, HZ, Machine, MS, RAM0, RAM_SIZE, ResetChip } from "./machine";
+import { Fault, FlashChip, HANDLER, HZ, Machine, MS, RAM0, RAM_SIZE, ResetChip, type ResetWhy } from "./machine";
+
+/** row of the recording that stands for "waiting for flash" */
+export const STALL = -999;
+const RESET: Record<ResetWhy, string> = { watchdog: "watchdog reset", software: "software reset", pin: "reset button", power: "power lost, and back again" };
 
 export interface PFile {
   name: string;
@@ -130,12 +134,30 @@ export class Sim {
   private segAt = 0;
   private segId = 0;
   private storm = 0;
+  private get inRam() {
+    return new Set(this.prog.ramFns.map((f) => f.name));
+  }
   private b!: Builtins;
   private held: { l: number; id: number } | null = null;
   private inputs = { down: false, knob: 1.65, temp: 25 };
 
-  constructor(public built: Built) {
+  /** what flash did to this program */
+  flash = { erases: 0, writes: 0, worst: 0, lostTicks: 0, lostRx: 0, line: 0, when: 0 };
+  /** erases per page since the start, to work out how long the chip will last */
+  erased = new Map<number, { n: number; first: number; last: number }>();
+
+  constructor(
+    public built: Built,
+    public chip = new FlashChip(),
+  ) {
+    // the programmer erases the pages it needs and leaves the others alone
+    const need = Math.max(1, Math.ceil(built.program!.flash / 1024));
+    const over = chip.data.subarray(chip.prog * 1024, need * 1024).some((x) => x !== 255);
+    chip.data.fill(255, 0, Math.max(chip.prog, need) * 1024);
+    chip.prog = need;
+    chip.v++;
     this.boot(0);
+    if (over) this.m.note("grow", `Your program has grown and now covers a page that held saved data (it uses pages 0 to ${need - 1}). Reserve space for data in the linker script`);
   }
   get prog(): Program {
     return this.built.program!;
@@ -144,8 +166,11 @@ export class Sim {
   private boot(at: number) {
     const p = this.prog;
     const kind = this.built.kind;
-    const m = new Machine();
+    const m = new Machine(this.chip);
     m.c = at;
+    m.c0 = at;
+    m.progPages = this.chip.prog;
+    m.ramCode = (l) => p.ramFns.some((f) => f.f === l >> 16 && (l & 0xffff) >= f.a && (l & 0xffff) <= f.b);
     this.m = m;
     const api = kind === "freertos" ? "freertos" : kind === "zephyr" ? "zephyr" : "none";
     const k = new Kernel(m, { api, cfg: p.config, free: RAM0 + p.data, nameOf: (a, h) => this.nameOf(a, h) });
@@ -160,6 +185,38 @@ export class Sim {
       this.serialV++;
     };
     m.onPin = (pin, v) => k.trace.pin(m.c, pin, v);
+    m.onErase = (page) => {
+      this.flash.erases++;
+      this.flash.line = m.l;
+      const e = this.erased.get(page);
+      if (e) e.n++, (e.last = m.c);
+      else this.erased.set(page, { n: 1, first: m.c, last: m.c });
+    };
+    m.onStall = (a, b, count) => {
+      this.close();
+      if (!count) return;
+      const was = k.lost;
+      k.freeze(a, b);
+      this.flash.lostTicks += k.lost - was;
+      m.halLost += Math.max(0, Math.floor(b / MS) - Math.floor(a / MS) - 1) * MS;
+    };
+    m.onThaw = (a, b, erase) => {
+      k.trace.run(STALL, a, b);
+      this.segAt = b;
+      const s = k.trace.isr.get(STALL) ?? { name: "flash busy", count: 0, cycles: 0, worst: 0 };
+      s.count++;
+      s.cycles += b - a;
+      s.worst = Math.max(s.worst, b - a);
+      k.trace.isr.set(STALL, s);
+      // before the scheduler starts nobody is waiting, so that is the right moment to erase
+      if (api === "none" ? m.lostRx > 0 : k.started) {
+        this.flash.worst = Math.max(this.flash.worst, b - a);
+        if (erase) this.flash.when = (a + b) / 2;
+      }
+      if (!erase) this.flash.writes++;
+      this.flash.lostRx += m.lostRx;
+      m.lostRx = 0;
+    };
     m.onOver = (fn) => {
       const who = this.who();
       const t = this.isrs.length ? null : k.cur;
@@ -316,6 +373,8 @@ export class Sim {
     if (!any && !k.softIsr.length) m.dirty = false;
     if (m.primask || (m.crit && bp >= 5)) return false;
     if (best === 99 && !sw) return false;
+    // the vector table and the handler are read from flash, unless both were moved to SRAM
+    if (m.fl.busy > m.c && !(m.vtorInRam && best !== 99 && this.inRam.has(HANDLER[best]))) m.stall();
     this.close();
     this.save();
     let gen: Generator<number, number>;
@@ -414,8 +473,9 @@ export class Sim {
       gen = t.gen;
       this.storm = 0;
     }
+    if (m.fl.busy > m.c && !m.ramCode(m.l)) m.stall();
     m.next = Math.min(m.ev[0]?.t ?? Infinity, end, m.c + 250000);
-    m.lim = slow ? 0 : m.next;
+    m.lim = slow || m.fl.busy > m.c ? 0 : m.next;
     const r = gen!.next();
     if (r.done) {
       if (this.isrs.length) this.endIsr();
@@ -435,6 +495,14 @@ export class Sim {
       this.idle += m.c - this.segAt;
       this.segAt = m.c;
     }
+  }
+
+  /** The reset button on the board: memory is cleared, flash stays. */
+  reset() {
+    if (this.state === "halted") return;
+    this.guard(() => {
+      throw new ResetChip("pin");
+    });
   }
 
   /** Runs for a number of cycles, or until the time budget (real milliseconds) is used up. */
@@ -485,9 +553,9 @@ export class Sim {
       if (e instanceof ResetChip) {
         const t = this.m.c;
         this.resets.push({ why: e.why, t });
-        this.serial += `\n[${e.why} reset]\n`;
+        this.serial += `\n[${RESET[e.why]}]\n`;
         this.serialV++;
-        const csr = e.why === "watchdog" ? 1 << 29 : 1 << 28;
+        const csr = { watchdog: 1 << 29, software: 1 << 28, power: 1 << 27, pin: 0 }[e.why];
         this.boot(t + MS);
         this.m.rcc.csr |= csr;
         return;

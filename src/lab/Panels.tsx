@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { findings, rows, type Finding } from "../sim/analyze";
 import type { Diag } from "../sim/cc";
 import { HZ } from "../sim/machine";
+import { STALL } from "../sim/sim";
 import { all } from "../lessons";
-import { useBeat } from "./runner";
+import { runner, useBeat } from "./runner";
 import { colourOf, PinView, TaskTimeline } from "./Timeline";
 
 const Empty = ({ children }: { children: string }) => <p className="empty">{children}</p>;
@@ -59,6 +60,7 @@ function FindingCard({ f, open }: { f: Finding; open: (file: string, line: numbe
             Show {f.line.file}, line {f.line.line}
           </button>
         )}
+        {f.at !== undefined && <button onClick={() => runner.show(f.at!, 0.07 * HZ)}>Show it in the timeline</button>}
         {lesson && <a href={`#/${f.link}`}>Lesson: {lesson.title}</a>}
       </p>
     </li>
@@ -74,7 +76,8 @@ export function TasksPanel({ open }: { open: (file: string, line: number) => voi
   const list = rows(s, from, end);
   const found = findings(s);
   const rtos = s.k.o.api !== "none";
-  const isr = [...s.k.trace.isr.values()];
+  const isr = [...s.k.trace.isr].filter(([id]) => id !== STALL).map(([, i]) => i);
+  const busy = s.k.trace.isr.get(STALL);
   return (
     <div className="tasks">
       <TaskTimeline />
@@ -138,6 +141,11 @@ export function TasksPanel({ open }: { open: (file: string, line: number) => voi
         {isr.length > 0 && (
           <p className="isrline">
             {isr.map((i) => `${i.name}: ${i.count.toLocaleString("en-US")}×, longest ${(i.worst / 72).toFixed(1)} µs`).join(". ")}
+          </p>
+        )}
+        {busy && (
+          <p className="isrline">
+            Flash was busy {busy.count.toLocaleString("en-US")}×, longest {(busy.worst / 72000).toFixed(busy.worst > 720000 ? 0 : 2)} ms{s.flash.lostTicks > 0 && `. ${s.flash.lostTicks} ticks were lost`}
           </p>
         )}
         {rtos && s.k.heapTotal > 0 && s.k.o.api === "freertos" && (

@@ -1,3 +1,4 @@
+import { narrationFlash } from "./narration-flash";
 import { narrationRtos } from "./narration-rtos";
 
 /**
@@ -7,6 +8,7 @@ import { narrationRtos } from "./narration-rtos";
  */
 export const narration: Record<string, string[]> = {
   ...narrationRtos,
+  ...narrationFlash,
   "what-is-a-microcontroller": [
     "Welcome. The black square in the drawing is a complete computer. It has a processor, it has memory for a program, and it has memory for data, all inside one plastic package about 7 mm wide. You find chips like this in washing machines, keyboards, drones and electric scooters. Unlike a PC, it usually runs one single program, from the moment it gets power until the moment it loses it. There is no operating system unless you add one yourself. That sounds limited, but it is also what makes it predictable, because nothing runs except the code you wrote.",
     "Now we take the lid off. In reality the silicon inside is only a few millimetres across, and the parts are not coloured, but the idea is right. Every block here is a separate piece of circuitry with its own job. The buses that connect them work like streets: the core sends out an address, and the block that owns that address answers. Because everything sits so close together, these connections are fast and use very little power. That is a big reason why a microcontroller can run from a small battery.",

@@ -72,7 +72,8 @@ float sqrtf(float x); float sinf(float x); float cosf(float x); float fabsf(floa
   "lab.h": `#include <stdint.h>
 void work_ms(uint32_t ms);
 void work_us(uint32_t us);
-void lab_mark(const char *text);`,
+void lab_mark(const char *text);
+void lab_stream(uint32_t bytes_per_second);`,
 };
 
 const REGS = `#ifndef STM32F1_H
@@ -92,7 +93,9 @@ typedef struct { __IO uint32_t CR1, CR2, SMCR, DIER, SR, EGR, CCMR1, CCMR2, CCER
 typedef struct { __IO uint32_t SR, DR, BRR, CR1, CR2, CR3, GTPR; } USART_TypeDef;
 typedef struct { __IO uint32_t SR, CR1, CR2, SMPR1, SMPR2, JOFR1, JOFR2, JOFR3, JOFR4, HTR, LTR, SQR1, SQR2, SQR3, JSQR, JDR1, JDR2, JDR3, JDR4, DR; } ADC_TypeDef;
 typedef struct { __IO uint32_t KR, PR, RLR, SR; } IWDG_TypeDef;
-typedef struct { __IO uint32_t ACR, KEYR, OPTKEYR, SR, CR, AR; } FLASH_TypeDef;
+typedef struct { __IO uint32_t ACR, KEYR, OPTKEYR, SR, CR, AR, RESERVED, OBR, WRPR; } FLASH_TypeDef;
+typedef struct { __IO uint32_t CPUID, ICSR, VTOR, AIRCR, SCR, CCR; } SCB_Type;
+typedef struct { __IO uint32_t DHCSR, DCRSR, DCRDR, DEMCR; } CoreDebug_Type;
 typedef struct { __IO uint32_t CR, CSR; } PWR_TypeDef;
 typedef struct { __IO uint32_t CTRL, LOAD, VAL, CALIB; } SysTick_Type;
 typedef struct { __IO uint32_t CTRL, CYCCNT; } DWT_Type;
@@ -113,6 +116,20 @@ typedef struct { __IO uint32_t CTRL, CYCCNT; } DWT_Type;
 #define PWR ((PWR_TypeDef *)0x40007000)
 #define SysTick ((SysTick_Type *)0xE000E010)
 #define DWT ((DWT_Type *)0xE0001000)
+#define SCB ((SCB_Type *)0xE000ED00)
+#define CoreDebug ((CoreDebug_Type *)0xE000EDF0)
+#define CoreDebug_DEMCR_TRCENA_Msk (1UL << 24)
+#define DWT_CTRL_CYCCNTENA_Msk 1UL
+#define SCB_SCR_SLEEPDEEP_Msk (1UL << 2)
+#define __RAM_FUNC __attribute__((section(".RamFunc")))
+#define FLASH_BASE 0x08000000UL
+#define SRAM_BASE 0x20000000UL
+#define FLASH_KEY1 0x45670123UL
+#define FLASH_KEY2 0xCDEF89ABUL
+#define FLASH_PAGE_SIZE 0x400U
+#define FLASH_BANK1_END 0x0800FFFFUL
+${bits("FLASH_SR", { BSY: 0, PGERR: 2, WRPRTERR: 4, EOP: 5 })}
+${bits("FLASH_CR", { PG: 0, PER: 1, MER: 2, STRT: 6, LOCK: 7 })}
 ${bits("RCC_APB2ENR", { AFIOEN: 0, IOPAEN: 2, IOPBEN: 3, IOPCEN: 4, ADC1EN: 9, TIM1EN: 11, SPI1EN: 12, USART1EN: 14 })}
 ${bits("RCC_APB1ENR", { TIM2EN: 0, TIM3EN: 1, TIM4EN: 2, USART2EN: 17, USART3EN: 18, I2C1EN: 21, PWREN: 28 })}
 ${bits("RCC_CR", { HSION: 0, HSIRDY: 1, HSEON: 16, HSERDY: 17, PLLON: 24, PLLRDY: 25 })}
@@ -354,6 +371,51 @@ void HAL_UART_IRQHandler(UART_HandleTypeDef *h) {
 }
 void USART1_IRQHandler(void) { HAL_UART_IRQHandler(&huart1); }
 
+typedef struct { uint32_t TypeErase, Banks, PageAddress, NbPages; } FLASH_EraseInitTypeDef;
+#define FLASH_TYPEERASE_PAGES 0
+#define FLASH_BANK_1 1
+#define FLASH_TYPEPROGRAM_HALFWORD 1
+#define FLASH_TYPEPROGRAM_WORD 2
+#define FLASH_TYPEPROGRAM_DOUBLEWORD 3
+#define HAL_FLASH_ERROR_NONE 0
+#define HAL_FLASH_ERROR_PROG 1
+#define HAL_FLASH_ERROR_WRP 2
+void __flash_code(void);
+static uint32_t __flash_error;
+uint32_t HAL_FLASH_GetError(void) { return __flash_error; }
+HAL_StatusTypeDef HAL_FLASH_Unlock(void) {
+  if (FLASH->CR & FLASH_CR_LOCK) { FLASH->KEYR = FLASH_KEY1; FLASH->KEYR = FLASH_KEY2; }
+  return (FLASH->CR & FLASH_CR_LOCK) ? HAL_ERROR : HAL_OK;
+}
+HAL_StatusTypeDef HAL_FLASH_Lock(void) { FLASH->CR |= FLASH_CR_LOCK; return HAL_OK; }
+HAL_StatusTypeDef HAL_FLASH_Program(uint32_t type, uint32_t address, uint64_t data) {
+  if (FLASH->CR & FLASH_CR_LOCK) return HAL_ERROR;
+  int n = type == FLASH_TYPEPROGRAM_HALFWORD ? 1 : type == FLASH_TYPEPROGRAM_WORD ? 2 : 4;
+  __flash_error = 0;
+  for (int i = 0; i < n; i++) {
+    FLASH->CR |= FLASH_CR_PG;
+    __flash_code();
+    *(__IO uint16_t *)(address + 2 * i) = (uint16_t)(data >> (16 * i));
+    while (FLASH->SR & FLASH_SR_BSY) { }
+    FLASH->CR &= ~FLASH_CR_PG;
+    if (FLASH->SR & FLASH_SR_PGERR) { FLASH->SR = FLASH_SR_PGERR; __flash_error = HAL_FLASH_ERROR_PROG; return HAL_ERROR; }
+  }
+  return HAL_OK;
+}
+HAL_StatusTypeDef HAL_FLASHEx_Erase(FLASH_EraseInitTypeDef *e, uint32_t *pageError) {
+  if (pageError) *pageError = 0xFFFFFFFF;
+  if (FLASH->CR & FLASH_CR_LOCK) return HAL_ERROR;
+  for (uint32_t i = 0; i < e->NbPages; i++) {
+    FLASH->CR |= FLASH_CR_PER;
+    FLASH->AR = e->PageAddress + i * FLASH_PAGE_SIZE;
+    __flash_code();
+    FLASH->CR |= FLASH_CR_STRT;
+    while (FLASH->SR & FLASH_SR_BSY) { }
+    FLASH->CR &= ~FLASH_CR_PER;
+  }
+  return HAL_OK;
+}
+
 typedef struct { uint32_t Prescaler, Reload; } IWDG_InitTypeDef;
 typedef struct { IWDG_TypeDef *Instance; IWDG_InitTypeDef Init; } IWDG_HandleTypeDef;
 #define IWDG_PRESCALER_4 0
@@ -431,6 +493,7 @@ char *pcTaskGetName(TaskHandle_t task);
 TaskHandle_t xTaskGetCurrentTaskHandle(void);
 TickType_t xTaskGetTickCount(void);
 TickType_t xTaskGetTickCountFromISR(void);
+BaseType_t xTaskCatchUpTicks(TickType_t ticks);
 UBaseType_t uxTaskGetNumberOfTasks(void);
 UBaseType_t uxTaskGetStackHighWaterMark(TaskHandle_t task);
 void vTaskStartScheduler(void);

@@ -1,5 +1,6 @@
 import { BOARD_DTS } from "./dts";
 import type { Kind } from "./headers";
+import { FLASH_PROJECTS } from "./projects-flash";
 import type { PFile } from "./sim";
 
 export interface Project {
@@ -13,12 +14,12 @@ export interface Project {
   tries: string[];
   files: PFile[];
   /** panel that is most useful for this project */
-  tab?: "serial" | "tasks" | "pins" | "vars";
+  tab?: "serial" | "tasks" | "pins" | "vars" | "flash";
 }
 
 export const KIND_NAME: Record<Kind, string> = { bare: "Registers", hal: "HAL", freertos: "FreeRTOS", zephyr: "Zephyr" };
 
-const CONFIG_H = `#ifndef FREERTOS_CONFIG_H
+export const CONFIG_H = `#ifndef FREERTOS_CONFIG_H
 #define FREERTOS_CONFIG_H
 
 #define configUSE_PREEMPTION            1
@@ -46,7 +47,7 @@ const CONFIG_H = `#ifndef FREERTOS_CONFIG_H
 #endif
 `;
 
-const BOARD_H = `#ifndef BOARD_H
+export const BOARD_H = `#ifndef BOARD_H
 #define BOARD_H
 #include "main.h"
 
@@ -69,7 +70,7 @@ void     lamp_percent(int percent);       /* PA7 */
 
 #endif
 `;
-const BOARD_C = `/* Everything that touches the hardware. main.c stays free for the tasks. */
+export const BOARD_C = `/* Everything that touches the hardware. main.c stays free for the tasks. */
 #include "board.h"
 
 void board_init(void)
@@ -874,6 +875,11 @@ int main(void)
 `,
     ),
   },
+
+  ...FLASH_PROJECTS(rtos, [
+    { name: "board.c", text: BOARD_C },
+    { name: "board.h", text: BOARD_H },
+  ]),
 
   /* ---------------------------------------------------------------- applications */
   {

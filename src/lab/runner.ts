@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Kind } from "../sim/headers";
-import { HZ } from "../sim/machine";
+import { FlashChip, HZ } from "../sim/machine";
 import { build, Sim, type Built, type PFile } from "../sim/sim";
 
 export type Status = "idle" | "running" | "paused" | "halted";
@@ -14,6 +14,11 @@ class Runner {
   /** simulated seconds per real second, as achieved */
   real = 0;
   error = "";
+  /** the chip on the board, which keeps its flash when the program stops */
+  chip = new FlashChip();
+  private keep: ((c: FlashChip) => void) | null = null;
+  private kept = 0;
+  private keptAt = 0;
   /** the part of the recording on screen */
   view = { end: 0, span: 0.25 * HZ, follow: true };
   private raf = 0;
@@ -31,6 +36,32 @@ class Runner {
     this.subs.forEach((f) => f());
   }
 
+  /** Puts another chip on the board. `keep` stores its contents. */
+  insert(chip: FlashChip, keep: (c: FlashChip) => void) {
+    this.store();
+    this.chip = chip;
+    this.keep = keep;
+    this.kept = chip.v;
+    this.touch();
+  }
+  private store() {
+    if (this.chip.v === this.kept) return;
+    this.kept = this.chip.v;
+    this.keep?.(this.chip);
+  }
+  /** Same program, but nothing saved and no wear. */
+  newChip() {
+    this.chip.data.fill(255, this.chip.prog * 1024);
+    this.chip.wear.fill(0);
+    this.chip.v++;
+    this.store();
+    this.touch();
+  }
+  reset() {
+    this.sim?.reset();
+    this.touch();
+  }
+
   /** Compiles without running, to show mistakes while typing. */
   check(kind: Kind, files: PFile[]) {
     const b = build(kind, files);
@@ -46,7 +77,7 @@ class Runner {
       return false;
     }
     try {
-      this.sim = new Sim(this.built);
+      this.sim = new Sim(this.built, this.chip);
     } catch (e) {
       this.error = (e as Error).message;
       this.touch();
@@ -93,6 +124,10 @@ class Runner {
         this.real += ((s.m.c - a) / HZ / dt - this.real) * 0.08;
       }
       if (this.view.follow) this.view.end = s.m.c;
+      if (now - this.keptAt > 700) {
+        this.keptAt = now;
+        this.store();
+      }
       if (s.state !== "running") {
         this.status = s.state;
         this.view.follow = false;
@@ -102,6 +137,11 @@ class Runner {
       this.raf = requestAnimationFrame(f);
     };
     this.raf = requestAnimationFrame(f);
+  }
+  /** Brings one moment of the recording to the middle of the timeline. */
+  show(t: number, span: number) {
+    this.view = { end: t + span / 2, span, follow: false };
+    this.touch();
   }
   pause() {
     if (this.status !== "running" || !this.sim) return;
@@ -127,6 +167,7 @@ class Runner {
   }
   stop() {
     cancelAnimationFrame(this.raf);
+    this.store();
     this.sim = null;
     this.status = "idle";
     this.error = "";
